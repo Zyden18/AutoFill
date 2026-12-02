@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FormPilot — Google Forms autofill</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: { colors: { ink: '#14213d', mint: '#16a085', paper: '#f5f7fb' }, boxShadow: { soft: '0 12px 40px rgba(20,33,61,.07)' } } } };
+  </script>
+</head>
+<body class="min-h-screen bg-paper text-ink antialiased">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
+      <a href="/" class="flex items-center gap-3 font-bold tracking-tight"><span class="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white">F</span><span>FormPilot</span></a>
+      <span class="hidden text-sm text-slate-500 sm:block">Google Forms schema &amp; autofill workspace</span>
+    </div>
+  </header>
+  <main class="mx-auto max-w-6xl px-5 py-10">
+    <section class="mx-auto max-w-3xl text-center">
+      <p class="mb-3 text-xs font-bold uppercase tracking-[.2em] text-mint">A clearer way to work with forms</p>
+      <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl">Fill a form, your way.</h1>
+      <p class="mx-auto mt-4 max-w-2xl text-slate-600">Paste a public Google Form link to map its questions, prepare answers, and create a prefilled link or submit a test response.</p>
+    </section>
+
+    <section class="mx-auto mt-9 max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-soft sm:p-7">
+      <form id="loadForm" class="flex flex-col gap-3 sm:flex-row">
+        <label for="formUrl" class="sr-only">Google Form URL</label>
+        <input id="formUrl" type="url" required placeholder="https://docs.google.com/forms/d/e/…/viewform" class="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-mint focus:ring-4 focus:ring-emerald-100">
+        <button id="loadButton" class="rounded-xl bg-ink px-6 py-3 font-semibold text-white transition hover:bg-slate-700 disabled:opacity-60">Load questions</button>
+      </form>
+      <p class="mt-3 text-left text-xs leading-5 text-slate-500">Only publicly accessible Google Forms are supported. The form owner’s settings still control whether a response is accepted.</p>
+    </section>
+
+    <div id="status" class="mx-auto mt-5 hidden max-w-4xl rounded-xl px-4 py-3 text-sm" role="status"></div>
+
+    <section id="editor" class="mt-8 hidden">
+      <div class="mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:flex-row md:items-center">
+        <div class="min-w-0"><p class="text-xs font-bold uppercase tracking-widest text-mint">Loaded form</p><h2 id="formTitle" class="mt-1 truncate text-xl font-bold"></h2><p id="formDescription" class="mt-1 whitespace-pre-wrap text-sm text-slate-500"></p></div>
+        <button id="randomAll" type="button" class="shrink-0 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:border-mint hover:text-mint">Randomize all</button>
+      </div>
+      <div id="questions" class="grid gap-4"></div>
+
+      <section class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft sm:p-6">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div><h3 class="text-lg font-bold">Run settings</h3><p class="text-sm text-slate-500">For a multi-section form, set the section history required by the form.</p></div>
+        </div>
+        <div class="mt-4 grid gap-4 sm:grid-cols-3">
+          <label class="text-sm font-medium">Submission count <span class="block"><input id="count" type="number" min="1" max="50" value="1" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></span></label>
+          <label class="text-sm font-medium">Delay between submissions (seconds) <span class="block"><input id="delay" type="number" min="0" max="10" step="0.5" value="1" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></span></label>
+          <label class="text-sm font-medium">Page history <span class="block"><input id="pageHistory" value="0" placeholder="0,1,2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></span></label>
+        </div>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <button id="makeLink" type="button" class="rounded-xl border border-ink px-5 py-3 font-semibold hover:bg-slate-50">Generate prefilled link</button>
+          <button id="submitButton" type="button" class="rounded-xl bg-mint px-5 py-3 font-semibold text-white hover:bg-emerald-700">Submit response(s)</button>
+        </div>
+        <div id="linkBox" class="mt-4 hidden rounded-xl bg-slate-50 p-4">
+          <p class="mb-2 text-sm font-semibold">Review the answers in Google Forms:</p>
+          <a id="prefillLink" target="_blank" rel="noopener noreferrer" class="break-all text-sm text-blue-700 underline"></a>
+        </div>
+        <div id="progress" class="mt-4 hidden rounded-xl bg-slate-50 p-4 text-sm"></div>
+        <p class="mt-5 text-xs leading-5 text-slate-500">Use direct submission only for forms you own or have permission to test. Google may reject automated requests, and a successful HTTP response does not guarantee the form recorded a response.</p>
+      </section>
+    </section>
+  </main>
+  <div id="toast" class="fixed bottom-5 right-5 hidden max-w-sm rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-lg" role="alert"></div>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  let formSchema = null;
+  function showToast(message) { const el = $('#toast'); el.textContent = message; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 3800); }
+  function showStatus(message, error=false) { const el=$('#status'); el.textContent=message; el.className=`mx-auto mt-5 max-w-4xl rounded-xl px-4 py-3 text-sm ${error?'bg-rose-50 text-rose-800':'bg-emerald-50 text-emerald-800'}`; }
+  function csrfToken() { const m=document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
+  async function postJSON(path, data) {
+    const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken()}, body:JSON.stringify(data)});
+    const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Request failed.'); return body;
+  }
+  function el(tag, cls, text) { const n=document.createElement(tag); if(cls) n.className=cls; if(text!==undefined) n.textContent=text; return n; }
+  function inputFor(q) {
+    if (['multiple_choice','dropdown'].includes(q.type)) {
+      const s=el('select','mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2'); s.append(new Option('Choose an answer',''));
+      q.options.forEach(v=>s.append(new Option(v,v))); return s;
+    }
+    if(q.type==='checkboxes') {
+      const wrap=el('div','mt-3 grid gap-2 sm:grid-cols-2');
+      q.options.forEach(v=>{const label=el('label','flex items-center gap-2 text-sm text-slate-700');const c=el('input','h-4 w-4 rounded border-slate-300 text-mint');c.type='checkbox';c.value=v;label.append(c,document.createTextNode(v));wrap.append(label);}); return wrap;
+    }
+    if(q.type==='linear_scale') { const i=el('input','mt-2 w-full rounded-lg border border-slate-300 px-3 py-2'); i.type='number'; i.placeholder=q.options.length?`Scale: ${q.options.join(' – ')}`:'Enter a scale value'; return i; }
+    const i=el(q.type==='paragraph'?'textarea':'input','mt-2 w-full rounded-lg border border-slate-300 px-3 py-2');
+    if(q.type!=='paragraph') { i.type='text'; if(/email/i.test(q.title)) i.type='email'; }
+    else i.rows=3;
+    i.placeholder=q.type==='paragraph'?'Type your answer':'Your answer'; return i;
+  }
+  function renderQuestions() {
+    const list=$('#questions'); list.replaceChildren();
+    formSchema.questions.forEach((q,index)=>{
+      const card=el('article','rounded-2xl border border-slate-200 bg-white p-5 shadow-soft');
+      const top=el('div','flex items-start justify-between gap-4'); const details=el('div','min-w-0');
+      details.append(el('p','text-xs font-bold uppercase tracking-wider text-slate-400',`${String(index+1).padStart(2,'0')} · ${q.type.replaceAll('_',' ')}`));
+      const label=el('div','mt-1 font-semibold leading-6',q.title+(q.required?' *':'')); details.append(label);
+      const control=inputFor(q); control.dataset.entry=q.id; label.append(control); top.append(details);
+      const autoLabel=el('label','flex shrink-0 items-center gap-2 text-sm font-medium text-slate-600'); const toggle=el('input','h-4 w-4 rounded border-slate-300'); toggle.type='checkbox';toggle.dataset.auto=q.id; autoLabel.append(toggle,document.createTextNode('Auto'));top.append(autoLabel);card.append(top);list.append(card);
+      toggle.addEventListener('change',()=>{if(toggle.checked) setGenerated(q);});
+    });
+  }
+  const names=['Alex Morgan','Jordan Lee','Taylor Cruz','Sam Rivera','Casey Santos'];
+  function generated(q) {
+    const t=q.title.toLowerCase();
+    if(q.options.length && ['multiple_choice','dropdown','checkboxes'].includes(q.type)) {
+      if(q.type==='checkboxes') return [...q.options].sort(()=>Math.random()-.5).slice(0,Math.min(q.options.length,Math.random()<.7?1:2));
+      return [q.options[Math.floor(Math.random()*q.options.length)]];
+    }
+    if(/email/.test(t)) return `sample${Math.floor(100+Math.random()*900)}@example.com`;
+    if(/name/.test(t)) return [names[Math.floor(Math.random()*names.length)]];
+    if(/age|year level|how old/.test(t)) return [String(18+Math.floor(Math.random()*35))];
+    if(/course|program|major/.test(t)) return ['Computer Science','Business Administration','Information Technology'][Math.floor(Math.random()*3)];
+    if(/phone|contact number/.test(t)) return ['09171234567'];
+    if(/feedback|comment|suggestion|describe|why|opinion/.test(t)) return ['The experience was clear and helpful.'];
+    if(q.type==='linear_scale') return [String(1+Math.floor(Math.random()*5))];
+    return ['Sample response'];
+  }
+  function setGenerated(q) {
+    const value=generated(q); const control=document.querySelector(`[data-entry="${q.id}"]`);
+    if(q.type==='checkboxes'){control.querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=value.includes(c.value));}
+    else control.value=value[0] ?? value;
+  }
+  function collectAnswers() {
+    const answers={}; let missing=[];
+    formSchema.questions.forEach(q=>{
+      const control=document.querySelector(`[data-entry="${q.id}"]`); let value;
+      if(q.type==='checkboxes') value=[...control.querySelectorAll('input:checked')].map(c=>c.value);
+      else value=control.value.trim();
+      if(q.required && (!value || (Array.isArray(value)&&!value.length))) missing.push(q.title);
+      if(value && (!Array.isArray(value)||value.length)) answers[q.id]=value;
+    });
+    if(missing.length) throw new Error(`Complete required questions: ${missing.join(', ')}`);
+    return answers;
+  }
+  $('#loadForm').addEventListener('submit',async e=>{
+    e.preventDefault(); const button=$('#loadButton'); button.disabled=true;button.textContent='Loading…';$('#editor').classList.add('hidden');
+    try { formSchema=await postJSON('/api/parse/',{url:$('#formUrl').value.trim()}); $('#formTitle').textContent=formSchema.title;$('#formDescription').textContent=formSchema.description||'';renderQuestions();$('#editor').classList.remove('hidden');showStatus(`Loaded ${formSchema.questions.length} questions.`); }
+    catch(err){showStatus(err.message,true);} finally{button.disabled=false;button.textContent='Load questions';}
+  });
+  $('#randomAll').addEventListener('click',()=>{if(!formSchema)return;formSchema.questions.forEach(setGenerated);document.querySelectorAll('[data-auto]').forEach(c=>c.checked=true);showToast('Generated sample answers for all questions.');});
+  $('#makeLink').addEventListener('click',async()=>{try{const data=await postJSON('/api/prefill/',{url:formSchema.url,answers:collectAnswers()});const a=$('#prefillLink');a.href=data.url;a.textContent=data.url;$('#linkBox').classList.remove('hidden');showToast('Prefilled link is ready.');}catch(err){showToast(err.message);}});
+  $('#submitButton').addEventListener('click',async()=>{
+    const button=$('#submitButton');const progress=$('#progress');
+    try {
+      const count=Number($('#count').value),delay=Number($('#delay').value);if(!Number.isInteger(count)||count<1||count>50)throw new Error('Choose between 1 and 50 submissions.');if(delay<0||delay>10)throw new Error('Delay must be between 0 and 10 seconds.');
+      const answers=collectAnswers();button.disabled=true;button.textContent='Submitting…';progress.classList.remove('hidden');progress.textContent='Connecting to Google Forms…';
+      const response=await fetch('/api/submit/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken()},body:JSON.stringify({url:formSchema.url,answers,count,delay,pageHistory:$('#pageHistory').value.trim()||'0'})});
+      if(!response.ok){const data=await response.json();throw new Error(data.error||'Submission failed.');}
+      const reader=response.body.getReader(),decoder=new TextDecoder();let pending='',doneCount=0,accepted=0;
+      while(true){const {value,done}=await reader.read();if(done)break;pending+=decoder.decode(value,{stream:true});const lines=pending.split('\n');pending=lines.pop();for(const line of lines){if(!line)continue;const item=JSON.parse(line);doneCount++;if(item.ok)accepted++;progress.textContent=`${doneCount} / ${item.total} attempted · ${accepted} accepted by HTTP (${item.status??'network error'}) — ${item.detail}`;}}
+      showToast(`Finished: ${accepted} of ${doneCount} requests received an accepted HTTP status.`);
+    }catch(err){showToast(err.message);progress.classList.remove('hidden');progress.textContent=err.message;}finally{button.disabled=false;button.textContent='Submit response(s)';}
+  });
+</script>
+</body>
+</html>
